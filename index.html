@@ -15,6 +15,10 @@
 <header class="top">
   <h1 class="brand">Ludo</h1>
   <div class="actions">
+    <button id="btnChat" class="icon" type="button" aria-label="Chat" title="Chat (C)" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H9l-5 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 9h8M8 12.5h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span id="chatBadge" class="badge" hidden></span>
+    </button>
     <button id="btnSound" class="icon" type="button" aria-label="Mute sound" title="Sound (M)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path class="waves" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="cross" d="M16.5 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
     </button>
@@ -44,9 +48,26 @@
     </button>
     <div id="msg" class="msg" aria-live="polite"></div>
     <ul id="players" class="players"></ul>
-    <p class="keys">Space rolls · 1–4 picks a token · P pauses · M mutes</p>
+    <p class="keys">Space rolls · 1–4 picks a token · P pauses · M mutes · C chats online</p>
   </aside>
 </main>
+
+<!-- Chat (online games) -->
+<section id="chat" class="chat" hidden aria-label="Chat">
+  <div class="chat-head">
+    <b id="chatTitle">Chat</b>
+    <button type="button" id="btnChatClose" class="icon light" aria-label="Close chat">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+  <ol id="chatList" class="chat-list" aria-live="polite"></ol>
+  <p id="chatNote" class="chat-note"></p>
+  <div id="chatQuick" class="quick"></div>
+  <form id="chatForm" class="chat-form" autocomplete="off">
+    <input id="chatInput" maxlength="200" placeholder="Type a message" enterkeyhint="send" aria-label="Message">
+    <button type="submit" class="btn primary">Send</button>
+  </form>
+</section>
 
 <!-- Setup -->
 <section id="setup" class="overlay" hidden>

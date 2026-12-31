@@ -4,7 +4,7 @@ A classic four-colour Ludo game for the browser, on phones and laptops. Plain HT
 
 - **Vs computer:** you against 1 to 3 computer players.
 - **Pass & play:** 2 to 4 people sharing one device.
-- **Online:** 2 players on their own devices. Create a game, send the link, and your friend joins.
+- **Online:** 2 players on their own devices. Create a game, send the link, and your friend joins. Online games have a chat, with quick replies and an unread badge.
 
 ## Controls
 
@@ -14,6 +14,7 @@ A classic four-colour Ludo game for the browser, on phones and laptops. Plain HT
 | Move | Tap a glowing token | Click it, or press 1–4 |
 | Pause | Pause button | P or Esc |
 | Mute | Speaker button | M |
+| Chat (online) | Chat button | C, Esc to close |
 
 ## Rules
 
@@ -36,7 +37,7 @@ Games save in the browser, so a refresh carries on where you left off.
 
 ## How online play works
 
-The first device to open a game code claims a PeerJS id made from that code. The other device connects to it directly, peer to peer. Each device shares its copy of the game, with a move counter and the last few moves. Only the player whose turn it is can act. The other device replays those moves, so it sees the dice roll and each step. If either player refreshes or drops out, they reconnect and continue.
+The first device to open a game code claims a PeerJS id made from that code. The other device connects to it directly, peer to peer. Each device shares its copy of the game, with a move counter and the last few moves. Only the player whose turn it is can act. The other device replays those moves, so it sees the dice roll and each step. Chat messages travel the same way: each device shares its last few messages, and the other device adds them to its saved history. If either player refreshes or drops out, they reconnect and continue.
 
 ## Hosting on GitHub Pages
 

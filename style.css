@@ -30,6 +30,12 @@ button:focus-visible, input:focus-visible { outline: 3px solid #fff; outline-off
 .actions { display: flex; gap: 8px; }
 .icon { width: 44px; height: 44px; border: 0; border-radius: 12px; background: var(--ground-2); display: grid; place-items: center; }
 .icon svg { width: 24px; height: 24px; }
+.icon { position: relative; }
+.icon[hidden] { display: none; }
+.icon.light { background: #eef3f5; color: var(--card-ink); }
+.badge { position: absolute; top: -4px; right: -4px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px;
+  background: var(--red); color: #fff; font-size: 12px; font-weight: 800; line-height: 20px; text-align: center; box-shadow: 0 0 0 2px var(--ground); }
+.badge[hidden] { display: none; }
 .icon .cross { display: none; }
 .muted #btnSound .cross { display: inline; }
 .muted #btnSound .waves { display: none; }
@@ -216,9 +222,32 @@ button:focus-visible, input:focus-visible { outline: 3px solid #fff; outline-off
 .standings .dot { width: 14px; height: 14px; box-shadow: none; }
 #confetti { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 
+/* chat panel: bottom sheet on phones, floating card on wide screens */
+.chat { position: fixed; z-index: 40; left: 8px; right: 8px; bottom: calc(8px + var(--safe-b)); height: min(58vh, 520px); height: min(58dvh, 520px);
+  display: flex; flex-direction: column; background: var(--card); color: var(--card-ink); border-radius: 20px; box-shadow: 0 -8px 40px #0008;
+  padding: 12px; gap: 8px; user-select: text; }
+.chat[hidden] { display: none; }
+@media (min-width: 700px) { .chat { left: auto; right: 16px; bottom: 16px; width: 360px; height: min(70vh, 560px); height: min(70dvh, 560px); } }
+.chat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-left: 4px; }
+.chat-head b { font-size: 20px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-list { flex: 1; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 4px 2px; display: flex; flex-direction: column; gap: 4px; overscroll-behavior: contain; }
+.chat-empty { margin: auto; color: #6b8790; font-weight: 600; }
+.bubble { align-self: flex-start; max-width: 82%; background: #eef3f5; border-left: 4px solid var(--c); border-radius: 4px 14px 14px 14px; padding: 6px 10px 4px; display: grid; }
+.bubble.me { align-self: flex-end; background: var(--card-ink); color: #fff; border-left: 0; border-right: 4px solid var(--c); border-radius: 14px 4px 14px 14px; }
+.bubble .who { font-size: 13px; font-weight: 800; color: #4a6670; }
+.bubble .tx { font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; white-space: pre-wrap; }
+.bubble time { font-size: 13px; opacity: .6; justify-self: end; line-height: 1.2; }
+.chat-note { margin: 0; font-size: 13px; color: #8a5a00; font-weight: 600; }
+.chat-note:empty { display: none; }
+.quick { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+.qchip { flex: none; min-height: 36px; border: 2px solid #d5dfe3; background: #fff; border-radius: 999px; padding: 0 12px; font-weight: 700; font-size: 14px; color: var(--card-ink); }
+.chat-form { display: flex; gap: 8px; }
+.chat-form input { flex: 1; min-height: 48px; font: inherit; font-size: 16px; border: 2px solid #d5dfe3; border-radius: 12px; padding: 6px 12px; color: var(--card-ink); background: #fff; }
+.chat-form .btn { flex: none; }
+
 .toast { position: fixed; left: 50%; top: calc(var(--safe-t) + 60px); transform: translate(-50%, -20px); opacity: 0; z-index: 60;
   background: #fff; color: var(--card-ink); font-weight: 700; padding: 8px 16px; border-radius: 999px; box-shadow: 0 6px 20px #0005;
-  transition: opacity .25s, transform .25s; pointer-events: none; white-space: nowrap; }
+  transition: opacity .25s, transform .25s; pointer-events: none; white-space: nowrap; max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 @media (prefers-reduced-motion: reduce) {

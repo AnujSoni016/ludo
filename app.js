@@ -129,6 +129,7 @@
       capture() { tone(760, 0.45, { type: 'sawtooth', vol: 0.07, slide: 110 }); noise(0.2, 0.4, 0, 500); },
       home() { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.2, { vol: 0.15, at: i * 0.08 })); },
       bad() { tone(240, 0.5, { type: 'square', vol: 0.06, slide: 90 }); },
+      msg() { tone(880, 0.09, { vol: 0.08 }); tone(1175, 0.12, { vol: 0.08, at: 0.09 }); },
       nomove() { tone(330, 0.18, { type: 'triangle', vol: 0.08, slide: 260 }); },
       win() {
         [[523, 0], [659, 0.15], [784, 0.3], [1047, 0.45], [784, 0.65], [1047, 0.8]].forEach(([f, at]) => {
@@ -172,11 +173,117 @@
     return !o || !!(net && net.peers.some((p) => !p.sameTab && p.presence && p.presence.id === o.id));
   };
 
+  const bytes = (o) => new TextEncoder().encode(JSON.stringify(o)).length;
   function publish() {
     if (!net || !net.nr) return;
     const g = state && state.online && state.online.code === net.code ? { s: state } : null;
-    net.nr.presence({ app: 'ludo', id: myId, name: net.name, color: net.color, code: net.code, g }).catch(() => {});
+    const p = { app: 'ludo', id: myId, name: net.name, color: net.color, code: net.code, g, chat: myRecentChat() };
+    while (p.chat.length && bytes(p) > 3800) p.chat.shift(); // room presence is capped at 4 KiB
+    net.nr.presence(p).catch(() => {});
   }
+
+  /* ---------- Chat between online players ----------
+   * Each device shares its own last few messages in its presence; the other device merges them
+   * into its history by id. History is kept per game code, so a refresh keeps the conversation. */
+  const CHAT_KEY = 'ludo.chat.v1', CHAT_MAX = 200, CHAT_LEN = 200;
+  const QUICK = ['Good luck!', 'Nice move!', 'Oh no!', 'Hurry up!', 'Good game!'];
+  let chat = { code: null, msgs: [] }, unread = 0, lastSend = 0;
+  const okMsg = (m) => m && typeof m.id === 'string' && m.id.length <= 16 && typeof m.from === 'string' && m.from.length <= 24
+    && typeof m.text === 'string' && m.text.length > 0 && m.text.length <= CHAT_LEN && Number.isFinite(m.at);
+  function chatFor(code) {
+    if (chat.code === code) return;
+    let msgs = [];
+    try { const c = JSON.parse(localStorage.getItem(CHAT_KEY)); if (c && c.code === code && Array.isArray(c.msgs)) msgs = c.msgs.filter(okMsg); } catch (e) { /* ignore */ }
+    chat = { code, msgs };
+    unread = 0;
+    renderChat();
+  }
+  function saveChat() { try { localStorage.setItem(CHAT_KEY, JSON.stringify(chat)); } catch (e) { /* ignore */ } }
+  function myRecentChat() { return chat.code && net && chat.code === net.code ? chat.msgs.filter((m) => m.from === myId).slice(-8) : []; }
+  const chatOpen = () => !$('chat').hidden;
+  function nameOf(id) {
+    if (id === myId) return 'You';
+    const p = state && state.online && state.players.find((q) => q.id === id);
+    if (p) return p.name;
+    const peer = ludoPeers().find((q) => q.presence.id === id);
+    return (peer && String(peer.presence.name || '').slice(0, 12)) || 'Friend';
+  }
+  function colorOf(id) {
+    const p = state && state.online && state.players.find((q) => q.id === id);
+    return p ? HEX[p.color] : '#6b8790';
+  }
+  function ingestChat() {
+    if (!net) return;
+    chatFor(net.code);
+    let fresh = null;
+    const known = new Set(chat.msgs.map((m) => m.id));
+    for (const p of ludoPeers()) {
+      const list = Array.isArray(p.presence.chat) ? p.presence.chat : [];
+      for (const m of list) {
+        if (!okMsg(m) || m.from !== p.presence.id || known.has(m.id)) continue;
+        const copy = { id: m.id, from: m.from, at: m.at, text: m.text };
+        chat.msgs.push(copy); known.add(m.id); fresh = copy;
+      }
+    }
+    if (!fresh) return;
+    chat.msgs.sort((a, b) => a.at - b.at);
+    chat.msgs = chat.msgs.slice(-CHAT_MAX);
+    saveChat();
+    if (!chatOpen()) { unread++; toast(`${nameOf(fresh.from)}: ${fresh.text}`); }
+    Sfx.msg();
+    renderChat();
+  }
+  function sendChat(text) {
+    text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, CHAT_LEN).replace(/[\uD800-\uDBFF]$/, ''); // never split an emoji
+    if (!text || !net) return false;
+    const now = Date.now();
+    if (now - lastSend < 400) return false;
+    lastSend = now;
+    chatFor(net.code);
+    chat.msgs.push({ id: randId(10), from: myId, at: now, text });
+    chat.msgs = chat.msgs.slice(-CHAT_MAX);
+    saveChat();
+    publish();
+    renderChat();
+    return true;
+  }
+  function renderChat() {
+    const list = $('chatList');
+    const o = opponent();
+    $('chatTitle').textContent = o ? `Chat with ${o.name}` : 'Chat';
+    if (!chat.msgs.length) {
+      list.innerHTML = '<li class="chat-empty">No messages yet. Say hello!</li>';
+    } else {
+      let prev = null;
+      list.innerHTML = chat.msgs.map((m) => {
+        const me = m.from === myId, head = m.from !== prev;
+        prev = m.from;
+        const time = new Date(m.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        return `<li class="bubble${me ? ' me' : ''}" style="--c:${colorOf(m.from)}">${head && !me ? `<span class="who">${esc(nameOf(m.from))}</span>` : ''}<span class="tx">${esc(m.text)}</span><time>${time}</time></li>`;
+      }).join('');
+    }
+    list.scrollTop = list.scrollHeight;
+    if (chatOpen()) unread = 0;
+    $('chatBadge').hidden = !unread;
+    $('chatBadge').textContent = unread > 9 ? '9+' : String(unread);
+    const live = !!(net && net.nr && (typeof net.nr.connected !== 'function' || net.nr.connected()));
+    $('chatNote').textContent = !live ? 'Not connected. Messages send when you reconnect.' : oppHere() ? '' : `${o ? o.name : 'Your friend'} is offline. They will see your messages when they return.`;
+  }
+  function setChat(open) {
+    if (open && !(net && online())) return;
+    $('chat').hidden = !open;
+    if (open) { unread = 0; renderChat(); if (!isTouch) $('chatInput').focus(); }
+    else { $('chatInput').blur(); renderChat(); }
+  }
+  $('btnChat').addEventListener('click', (e) => { e.currentTarget.blur(); setChat(!chatOpen()); });
+  $('btnChatClose').addEventListener('click', () => setChat(false));
+  $('chatQuick').innerHTML = QUICK.map((q) => `<button type="button" class="qchip">${esc(q)}</button>`).join('');
+  $('chatQuick').addEventListener('click', (e) => { const b = e.target.closest('.qchip'); if (b) sendChat(b.textContent); });
+  $('chatForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (sendChat($('chatInput').value)) $('chatInput').value = '';
+  });
+  $('chatInput').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); setChat(false); } });
   function stamp(a) {
     if (!online()) return;
     state.seq = (state.seq | 0) + 1;
@@ -186,10 +293,13 @@
   function leaveNet() {
     if (net && net.nr && typeof net.nr.leave === 'function') net.nr.leave().catch(() => {});
     net = null;
+    $('chat').hidden = true;
+    $('btnChat').hidden = true;
   }
   async function connectNet(code, role, name, color, showUi) {
     leaveNet();
     const my = net = { code, role, name, color, nr: null, peers: [], failed: false, full: false };
+    chatFor(code);
     if (showUi) showLobby();
     updateLobby();
     const room = await roomP;
@@ -206,6 +316,8 @@
       my.peers = ch.peers;
       hostMaybeStart();
       sync();
+      ingestChat();
+      if (chatOpen()) renderChat();
       updateLobby();
       hud();
     }, () => { my.failed = true; updateLobby(); hud(); });
@@ -470,6 +582,8 @@
     }));
     $('board').classList.toggle('pick', pick);
 
+    $('btnChat').hidden = !(online() && net);
+    if (!online() && chatOpen()) $('chat').hidden = true;
     $('players').innerHTML = state.players.map((q, i) => {
       const n = q.tokens.filter((t) => t === L.FINISH).length;
       return `<li class="${i === state.current && !over ? 'on' : ''}"><span class="dot" style="--c:${HEX[q.color]}"></span>
@@ -642,6 +756,11 @@
     if (k === ' ' || e.code === 'Space') {
       e.preventDefault();
       if (!overlayOpen()) humanRoll();
+    } else if (k === 'Escape' && chatOpen()) {
+      setChat(false);
+    } else if ((k === 'c' || k === 'C') && online() && net && !overlayOpen()) {
+      e.preventDefault();
+      setChat(!chatOpen());
     } else if (k === 'p' || k === 'P' || k === 'Escape') {
       if (!$('pause').hidden) setPaused(false);
       else if (!$('setup').hidden) { if (k === 'Escape' && state && state.phase !== 'over') closeSetup(); }
