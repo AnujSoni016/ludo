@@ -36,6 +36,15 @@ button:focus-visible, input:focus-visible { outline: 3px solid #fff; outline-off
 .badge { position: absolute; top: -4px; right: -4px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px;
   background: var(--red); color: #fff; font-size: 12px; font-weight: 800; line-height: 20px; text-align: center; box-shadow: 0 0 0 2px var(--ground); }
 .badge[hidden] { display: none; }
+#btnMic .slash { opacity: .9; }
+#btnMic.on { background: var(--green); }
+#btnMic.on .slash { display: none; }
+#btnMic.busy { opacity: .6; }
+#btnMic.ask::after { content: ""; position: absolute; inset: -3px; border-radius: 14px; border: 3px solid var(--green); animation: ring .9s ease-in-out infinite; }
+.yard.speaking .label::before { content: ""; display: inline-block; width: .55em; height: .55em; margin-right: .3em; border-radius: 50%;
+  background: var(--c); vertical-align: .05em; animation: talk .35s ease-in-out infinite alternate; }
+.yard.speaking .label { color: var(--c); }
+@keyframes talk { from { transform: scale(.6); opacity: .6; } to { transform: scale(1.25); opacity: 1; } }
 .icon .cross { display: none; }
 .muted #btnSound .cross { display: inline; }
 .muted #btnSound .waves { display: none; }

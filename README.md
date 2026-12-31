@@ -4,7 +4,7 @@ A classic four-colour Ludo game for the browser, on phones and laptops. Plain HT
 
 - **Vs computer:** you against 1 to 3 computer players.
 - **Pass & play:** 2 to 4 people sharing one device.
-- **Online:** 2 players on their own devices. Create a game, send the link, and your friend joins. Online games have a chat, with quick replies and an unread badge.
+- **Online:** 2 players on their own devices. Create a game, send the link, and your friend joins. Online games have a chat, with quick replies and an unread badge, and voice chat.
 
 ## Controls
 
@@ -15,6 +15,7 @@ A classic four-colour Ludo game for the browser, on phones and laptops. Plain HT
 | Pause | Pause button | P or Esc |
 | Mute | Speaker button | M |
 | Chat (online) | Chat button | C, Esc to close |
+| Voice chat (online) | Mic button | V |
 
 ## Rules
 
@@ -38,6 +39,8 @@ Games save in the browser, so a refresh carries on where you left off.
 ## How online play works
 
 The first device to open a game code claims a PeerJS id made from that code. The other device connects to it directly, peer to peer. Each device shares its copy of the game, with a move counter and the last few moves. Only the player whose turn it is can act. The other device replays those moves, so it sees the dice roll and each step. Chat messages travel the same way: each device shares its last few messages, and the other device adds them to its saved history. If either player refreshes or drops out, they reconnect and continue.
+
+Voice chat works like a call. Tap the mic to join, and you hear each other once both players have joined. The audio goes directly between the two devices over WebRTC, through PeerJS. Voice chat only works when the game is hosted somewhere like GitHub Pages. The Claude artifact page can't carry audio between devices, so the mic button is hidden there.
 
 ## Hosting on GitHub Pages
 

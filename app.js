@@ -177,7 +177,7 @@
   function publish() {
     if (!net || !net.nr) return;
     const g = state && state.online && state.online.code === net.code ? { s: state } : null;
-    const p = { app: 'ludo', id: myId, name: net.name, color: net.color, code: net.code, g, chat: myRecentChat() };
+    const p = { app: 'ludo', id: myId, name: net.name, color: net.color, code: net.code, g, chat: myRecentChat(), voice: voice.on };
     while (p.chat.length && bytes(p) > 3800) p.chat.shift(); // room presence is capped at 4 KiB
     net.nr.presence(p).catch(() => {});
   }
@@ -284,6 +284,124 @@
     if (sendChat($('chatInput').value)) $('chatInput').value = '';
   });
   $('chatInput').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); setChat(false); } });
+
+  /* ---------- Voice chat (PeerJS hosting only) ----------
+   * Works like a call: tap the mic to join voice; you hear each other once both have joined.
+   * The claude.ai page cannot carry audio between devices, so the mic is hidden there. */
+  const voice = { on: false, starting: false, stream: null, audios: new Map(), meters: new Map(), ctx: null, timer: null, tick: 0, needTap: false, oppWas: false };
+  const voiceAvailable = () => !onClaude && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.RTCPeerConnection);
+  const oppVoicePeer = () => { const o = opponent(); return o ? ludoPeers().find((p) => p.presence.id === o.id && p.presence.voice) : null; };
+  async function toggleVoice() {
+    if (voice.starting) return;
+    if (voice.on) { stopVoice(); toast('Left voice chat'); return; }
+    if (!(net && online())) return;
+    if (!net.nr || !net.nr.media) { toast('Still connecting. Try again in a moment.'); return; }
+    voice.starting = true; updateVoiceUI();
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      if (!net || !net.nr || !net.nr.media) { s.getTracks().forEach((t) => t.stop()); return; }
+      voice.stream = s; voice.on = true;
+      net.nr.media.setStream(s);
+      meter('me', s);
+      publish();
+      voiceEnsure();
+      const o = opponent();
+      toast(oppVoicePeer() ? `Voice chat with ${o.name}` : `You joined voice. Waiting for ${o ? o.name : 'your friend'} to tap their mic.`);
+    } catch (e) {
+      toast(e && (e.name === 'NotAllowedError' || e.name === 'SecurityError') ? 'Microphone blocked. Allow it in your browser settings.' : 'No microphone found');
+    } finally { voice.starting = false; updateVoiceUI(); }
+  }
+  function stopVoice(silent) {
+    voice.on = false;
+    if (voice.stream) voice.stream.getTracks().forEach((t) => t.stop());
+    voice.stream = null;
+    if (net && net.nr && net.nr.media) net.nr.media.setStream(null);
+    for (const a of voice.audios.values()) { a.srcObject = null; a.remove(); }
+    voice.audios.clear(); voice.meters.clear();
+    setSpeaking(new Set());
+    if (!silent) publish();
+    updateVoiceUI();
+  }
+  function voiceEnsure() {
+    if (!voice.on || !net || !net.nr || !net.nr.media) return;
+    net.nr.media.ensure(ludoPeers().filter((p) => p.presence.voice).map((p) => p.peer));
+  }
+  function voicePeersChanged() {
+    const opp = oppVoicePeer();
+    if (opp && !voice.oppWas && !voice.on && voiceAvailable()) toast(`${nameOf(opp.presence.id)} joined voice chat. Tap the mic to talk.`);
+    voice.oppWas = !!opp;
+    voiceEnsure();
+    updateVoiceUI();
+  }
+  function onRemoteStream(who, s) {
+    let a = voice.audios.get(who);
+    if (!s || !voice.on) {
+      if (a) { a.srcObject = null; a.remove(); voice.audios.delete(who); }
+      voice.meters.delete(who);
+      updateVoiceUI();
+      return;
+    }
+    if (!a) { a = document.createElement('audio'); a.autoplay = true; a.setAttribute('playsinline', ''); document.body.appendChild(a); voice.audios.set(who, a); }
+    a.srcObject = s;
+    a.play().catch(() => { voice.needTap = true; toast('Tap anywhere to hear your friend'); });
+    meter(who, s);
+    updateVoiceUI();
+  }
+  document.addEventListener('pointerdown', () => {
+    if (!voice.needTap) return;
+    voice.needTap = false;
+    voice.audios.forEach((a) => a.play().catch(() => {}));
+    if (voice.ctx && voice.ctx.state === 'suspended') voice.ctx.resume().catch(() => {});
+  }, true);
+  function meter(key, stream) {
+    try {
+      if (!voice.ctx) { const C = window.AudioContext || window.webkitAudioContext; voice.ctx = new C(); }
+      if (voice.ctx.state === 'suspended') voice.ctx.resume().catch(() => {});
+      const an = voice.ctx.createAnalyser();
+      an.fftSize = 512;
+      voice.ctx.createMediaStreamSource(stream).connect(an); // analysis only, not played through here
+      voice.meters.set(key, { an, buf: new Uint8Array(an.fftSize) });
+    } catch (e) { /* no level meter; voice still works */ }
+    if (!voice.timer) voice.timer = setInterval(meterTick, 120);
+  }
+  function meterTick() {
+    if (!voice.on) { clearInterval(voice.timer); voice.timer = null; setSpeaking(new Set()); return; }
+    const talking = new Set();
+    for (const [key, m] of voice.meters) {
+      m.an.getByteTimeDomainData(m.buf);
+      let sum = 0;
+      for (const v of m.buf) { const d = (v - 128) / 128; sum += d * d; }
+      if (Math.sqrt(sum / m.buf.length) > 0.035) {
+        const id = key === 'me' ? myId : (ludoPeers().find((p) => p.peer === key) || { presence: {} }).presence.id;
+        if (id) talking.add(id);
+      }
+    }
+    setSpeaking(talking);
+    if (++voice.tick % 40 === 0) voiceEnsure(); // re-dial if a call dropped
+  }
+  function setSpeaking(ids) {
+    const colors = new Set(state && state.online ? state.players.filter((p) => ids.has(p.id)).map((p) => p.color) : []);
+    document.querySelectorAll('.yard').forEach((y) => y.classList.toggle('speaking', colors.has(y.dataset.color)));
+  }
+  function updateVoiceUI() {
+    const b = $('btnMic');
+    const show = online() && !!net && voiceAvailable();
+    b.hidden = !show;
+    if (!show) return;
+    const connected = voice.on && voice.audios.size > 0;
+    const asking = !voice.on && !!oppVoicePeer();
+    b.classList.toggle('on', voice.on);
+    b.classList.toggle('ask', asking);
+    b.classList.toggle('busy', voice.starting);
+    b.setAttribute('aria-pressed', String(voice.on));
+    const o = opponent();
+    const label = voice.on ? (connected ? `Leave voice chat with ${o ? o.name : 'friend'}` : 'Leave voice chat (waiting for your friend)')
+      : asking ? `${o.name} is in voice chat. Tap to join` : 'Join voice chat';
+    b.setAttribute('aria-label', label);
+    b.title = label + ' (V)';
+  }
+  $('btnMic').addEventListener('click', (e) => { e.currentTarget.blur(); toggleVoice(); });
+  addEventListener('pagehide', () => { if (voice.on) stopVoice(true); });
   function stamp(a) {
     if (!online()) return;
     state.seq = (state.seq | 0) + 1;
@@ -291,6 +409,7 @@
     state.acts = [...(state.acts || []), a].slice(-12);
   }
   function leaveNet() {
+    if (voice.on || voice.stream) stopVoice(true);
     if (net && net.nr && typeof net.nr.leave === 'function') net.nr.leave().catch(() => {});
     net = null;
     $('chat').hidden = true;
@@ -310,6 +429,7 @@
       else { my.failed = true; updateLobby(); hud(); return; }
     }
     if (net !== my) { if (my.nr !== room) my.nr.leave().catch(() => {}); return; }
+    if (my.nr.media) my.nr.media.onStream((who, s) => { if (net === my) onRemoteStream(who, s); });
     if (typeof my.nr.onConnection === 'function') my.nr.onConnection(() => { if (net === my) { updateLobby(); hud(); } });
     my.nr.onPeers((ch) => {
       if (net !== my) return;
@@ -318,6 +438,7 @@
       sync();
       ingestChat();
       if (chatOpen()) renderChat();
+      voicePeersChanged();
       updateLobby();
       hud();
     }, () => { my.failed = true; updateLobby(); hud(); });
@@ -583,6 +704,7 @@
     $('board').classList.toggle('pick', pick);
 
     $('btnChat').hidden = !(online() && net);
+    updateVoiceUI();
     if (!online() && chatOpen()) $('chat').hidden = true;
     $('players').innerHTML = state.players.map((q, i) => {
       const n = q.tokens.filter((t) => t === L.FINISH).length;
@@ -758,6 +880,8 @@
       if (!overlayOpen()) humanRoll();
     } else if (k === 'Escape' && chatOpen()) {
       setChat(false);
+    } else if ((k === 'v' || k === 'V') && online() && net && voiceAvailable() && !overlayOpen()) {
+      toggleVoice();
     } else if ((k === 'c' || k === 'C') && online() && net && !overlayOpen()) {
       e.preventDefault();
       setChat(!chatOpen());

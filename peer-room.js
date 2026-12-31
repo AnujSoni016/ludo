@@ -63,8 +63,39 @@
       clearTimeout(retryT);
       retryT = setTimeout(start, 2000 + Math.random() * 2000);
     }
+    /* ---- voice: one audio call per pair of devices ----
+     * Only the side with the smaller id places the call, so two devices joining voice at
+     * the same moment never ring each other twice. Incoming calls are answered only while
+     * this device has joined voice. */
+    let localStream = null, streamSubs = [];
+    const calls = new Map(); // remote id -> MediaConnection
+    const emitStream = (who, s) => streamSubs.forEach((f) => { try { f(who, s); } catch (e) { console.error(e); } });
+    function wireCall(call) {
+      const who = call.peer;
+      const old = calls.get(who);
+      if (old && old !== call) { try { old.close(); } catch (e) { /* ignore */ } }
+      calls.set(who, call);
+      const gone = () => { if (calls.get(who) === call) { calls.delete(who); emitStream(who, null); } };
+      call.on('stream', (s) => { if (calls.get(who) === call) emitStream(who, s); });
+      call.on('close', gone);
+      call.on('error', gone);
+      const pc = call.peerConnection;
+      if (pc) pc.addEventListener('connectionstatechange', () => { if (['failed', 'closed'].includes(pc.connectionState)) gone(); });
+    }
+    function closeCalls() {
+      for (const [who, c] of calls) { try { c.close(); } catch (e) { /* ignore */ } emitStream(who, null); }
+      calls.clear();
+    }
+    function onIncomingCall(p, call) {
+      if (peer !== p) return;
+      if (!localStream) { try { call.close(); } catch (e) { /* ignore */ } return; }
+      call.answer(localStream);
+      wireCall(call);
+    }
+
     function dropPeer() {
       const p = peer;
+      closeCalls();
       peer = null; hubConn = null; isHub = false;
       conns.clear(); others.clear();
       if (p) { try { p.destroy(); } catch (e) { /* ignore */ } }
@@ -85,6 +116,7 @@
       peer = p;
       p.on('open', (id) => { if (peer !== p) return; isHub = true; label = id; fire(); });
       p.on('connection', (c) => { if (peer === p) serveClient(c); });
+      p.on('call', (call) => onIncomingCall(p, call));
       p.on('error', (err) => {
         if (peer !== p) return;
         if (err && err.type === 'unavailable-id') startClient();
@@ -135,6 +167,7 @@
         c.on('close', gone);
         c.on('error', gone);
       });
+      p.on('call', (call) => onIncomingCall(p, call));
       p.on('error', () => { if (peer === p) retry(); });
       watchServer(p);
     }
@@ -158,7 +191,23 @@
       onConnection(f) { connSubs.push(f); fire(); return () => { connSubs = connSubs.filter((x) => x !== f); }; },
       peers: snapshot,
       connected: isConnected,
-      leave() { closed = true; clearTimeout(retryT); dropPeer(); return Promise.resolve(); },
+      leave() { closed = true; clearTimeout(retryT); localStream = null; dropPeer(); return Promise.resolve(); },
+      media: {
+        /** Join voice with a microphone stream, or leave it with null. */
+        setStream(s) { localStream = s || null; if (!localStream) closeCalls(); },
+        /** Keep a call open with each listed device (those that joined voice), and none with others. */
+        ensure(ids) {
+          for (const [who, c] of calls) if (!ids.includes(who)) { try { c.close(); } catch (e) { /* ignore */ } calls.delete(who); emitStream(who, null); }
+          if (!peer || !peer.open || !localStream) return;
+          for (const who of ids) {
+            if (calls.has(who) || !(label < who)) continue; // the other side calls us
+            const c = peer.call(who, localStream);
+            if (c) wireCall(c);
+          }
+        },
+        /** Hear remote audio: fn(id, stream), with stream null when that call ends. */
+        onStream(f) { streamSubs.push(f); return () => { streamSubs = streamSubs.filter((x) => x !== f); }; },
+      },
     };
   }
 
