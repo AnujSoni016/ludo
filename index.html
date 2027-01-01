@@ -84,6 +84,7 @@
     <div class="row-label" id="countLabel">Computer players</div>
     <div class="seg" id="countSeg" role="radiogroup" aria-labelledby="countLabel"></div>
     <div id="playerRows" class="player-rows"></div>
+    <label id="teamRow" class="fill" hidden><input type="checkbox" id="teamMode"> Team game: Red &amp; Yellow vs Green &amp; Blue</label>
     <p class="hint" id="setupHint">Tap a colour to pick it. Turns go clockwise: red, green, yellow, blue.</p>
     <div id="onlineBox" class="join-row" hidden>
       <input id="joinCode" maxlength="80" placeholder="Friend's code or link" aria-label="Game code or link" autocapitalize="off" spellcheck="false">
@@ -108,6 +109,7 @@
     </div>
     <ul id="lobbyPlayers" class="lobby-players" hidden></ul>
     <label id="fillRow" class="fill" hidden><input type="checkbox" id="fillCpu"> Fill empty seats with computer players</label>
+    <label id="teamRowOnline" class="fill" hidden><input type="checkbox" id="teamOnline"> Team game: Red &amp; Yellow vs Green &amp; Blue</label>
     <button type="button" id="btnLobbyStart" class="btn primary" hidden disabled>Start game</button>
     <form id="joinForm" class="join" hidden autocomplete="off">
       <input id="joinName" maxlength="12" placeholder="Your name" aria-label="Your name" enterkeyhint="go">

@@ -451,6 +451,10 @@
   function ludoPeers() {
     return net ? net.peers.filter((p) => !p.sameTab && p.presence && p.presence.app === 'ludo' && p.presence.code === net.code && p.presence.id !== myId) : [];
   }
+  const TEAM_NAME = ['Red & Yellow', 'Green & Blue'];
+  const teamLabel = (color) => TEAM_NAME[L.teamOf(color)] + ' team';
+  const mover = () => (state ? L.moverIndex(state) : 0);
+  const partnerOf = (pi) => state.players[L.partnerIndex(state, pi)];
   const cleanName = (v) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 12);
   /** Friends waiting in the lobby, in the order they arrived, at most 3. */
   function lobbyGuests() {
@@ -533,7 +537,10 @@
     ['setup', 'lobby'].forEach((id) => { $(id).hidden = true; });
     if (fresh) {
       buildPieces();
-      setMsg(online() && others().length ? `Playing online with ${othersNames()}.` : '');
+      if (state.teams) {
+        const side = (t) => andList(state.players.filter((q) => L.teamOf(q.color) === t).map((q) => (q.type === 'human' && q.id === myId ? 'you' : q.name)));
+        setMsg(`Team game: ${side(0)} vs ${side(1)}.`);
+      } else setMsg(online() && others().length ? `Playing online with ${othersNames()}.` : '');
     }
     if (state.dice) showFace(state.dice);
     save();
@@ -562,7 +569,8 @@
     if (host) {
       // preview the seats exactly as they will be dealt, colours included
       seatPlayers(guests, fill).forEach((p) => rows.push({
-        name: p.id === myId ? `${p.name} (you, host)` : p.type === 'cpu' ? `${p.name} (computer)` : p.name,
+        name: (p.id === myId ? `${p.name} (you, host)` : p.type === 'cpu' ? `${p.name} (computer)` : p.name)
+          + ((fill || guests.length === 3) && $('teamOnline').checked ? ` · ${teamLabel(p.color)}` : ''),
         color: p.color, open: p.type === 'cpu',
       }));
       if (!fill) for (let i = guests.length; i < 3; i++) rows.push({ open: true, name: 'Open seat' });
@@ -577,7 +585,10 @@
     $('btnLobbyStart').hidden = !host || !ready;
     const n = 1 + guests.length;
     $('btnLobbyStart').disabled = guests.length === 0;
-    $('btnLobbyStart').textContent = guests.length ? `Start game: ${fill ? 4 : n} players` : 'Start game';
+    const seats = fill ? 4 : n;
+    $('teamRowOnline').hidden = !host || !ready || seats !== 4;
+    const teamsOnline = seats === 4 && $('teamOnline').checked;
+    $('btnLobbyStart').textContent = guests.length ? (teamsOnline ? 'Start team game: 2 vs 2' : `Start game: ${seats} players`) : 'Start game';
     if (net) {
       $('inviteLink').value = `${inviteBase()}#g-${net.code}`;
       $('lobbyCode').textContent = net.code;
@@ -595,11 +606,13 @@
     $('lobbyStatus').textContent = st;
   }
   $('fillCpu').addEventListener('change', updateLobby);
+  $('teamOnline').addEventListener('change', updateLobby);
   $('btnLobbyStart').addEventListener('click', () => {
     if (!net || net.role !== 'host') return;
     const guests = lobbyGuests();
     if (!guests.length) { toast('Wait for at least one friend to join'); return; }
-    startGame(seatPlayers(guests, $('fillCpu').checked), { code: net.code });
+    const seated = seatPlayers(guests, $('fillCpu').checked);
+    startGame(seated, { code: net.code }, { teams: seated.length === 4 && $('teamOnline').checked });
   });
   let joinColor = 'yellow';
   function openJoin(code) {
@@ -711,7 +724,7 @@
   /** Distinct choices for the human player: one token per distinct position, most advanced first. */
   function choices() {
     if (!state || state.phase !== 'move') return [];
-    const t = cur().tokens, seen = new Set();
+    const t = state.players[mover()].tokens, seen = new Set();
     return L.movableTokens(state).sort((a, b) => t[b] - t[a]).filter((i) => !seen.has(t[i]) && seen.add(t[i]));
   }
   const humanTurn = () => state && state.phase !== 'over' && cur().type === 'human' && isMine(state.current);
@@ -741,6 +754,8 @@
     else if (state.phase === 'roll') hint = isTouch ? 'Tap the dice to roll' : 'Click the dice or press Space';
     else hint = isTouch ? 'Tap a glowing token' : 'Click a glowing token or press 1–' + Math.max(1, choices().length);
     if (p.type === 'human' && isMine(state.current) && state.sixes > 0 && state.phase === 'roll') hint += ` · ${state.sixes} six${state.sixes > 1 ? 'es' : ''} so far`;
+    if (!over && state.teams && mover() !== state.current) hint = `Your tokens are home. Move ${partnerOf(state.current).name}'s. ` + hint;
+    else if (!over && state.teams && p.type === 'human' && isMine(state.current)) hint += ` · partner ${partnerOf(state.current).name}`;
     $('turnHint').textContent = hint;
 
     const ready = canRoll();
@@ -756,8 +771,9 @@
 
     const pick = canPick(), list = pick ? choices() : [];
     els.forEach((row, pi) => row.forEach((el, ti) => {
-      const k = pi === state.current ? list.indexOf(ti) : -1;
-      el.classList.toggle('movable', pick && pi === state.current && L.movableTokens(state).includes(ti));
+      const mi = mover();
+      const k = pi === mi ? list.indexOf(ti) : -1;
+      el.classList.toggle('movable', pick && pi === mi && L.movableTokens(state).includes(ti));
       if (k >= 0 && !isTouch) el.dataset.k = k + 1; else delete el.dataset.k;
     }));
     $('board').classList.toggle('pick', pick);
@@ -768,7 +784,7 @@
     $('players').innerHTML = state.players.map((q, i) => {
       const n = q.tokens.filter((t) => t === L.FINISH).length;
       return `<li class="${i === state.current && !over ? 'on' : ''}"><span class="dot" style="--c:${HEX[q.color]}"></span>
-        <span class="nm">${esc(q.name)}</span><span class="ct">${online() && q.type === 'human' && !here(q.id) ? 'offline · ' : ''}${n}/4 home</span></li>`;
+        <span class="nm">${esc(q.name)}${state.teams ? `<small class="tm"> & ${esc(partnerOf(i).name)}</small>` : ''}</span><span class="ct">${online() && q.type === 'human' && !here(q.id) ? 'offline · ' : ''}${n}/4 home</span></li>`;
     }).join('');
   }
   function render() { if (state) { layout(); hud(); } }
@@ -869,7 +885,7 @@
     save();
     els.forEach((row) => row.forEach((x) => x.classList.remove('movable')));
     $('board').classList.remove('pick');
-    const me = prev.players[res.player], el = els[res.player][ti];
+    const me = prev.players[res.owner], el = els[res.owner][ti]; // the moved token (partner's in team play)
     el.classList.add('moving'); el.style.zIndex = '30';
     if (res.from === L.HOME) {
       el.classList.add('slow'); setPos(el, spot(me.color, 0, ti), 1); Sfx.out();
@@ -896,13 +912,14 @@
     }
     if (res.reached) Sfx.home();
 
+    const roller = prev.players[res.player]; // who rolled (may differ from the token owner in team play)
     if (res.captures.length) {
       const names = [...new Set(res.captures.map((c) => prev.players[c.player].name))].join(' and ');
-      setMsg(`${me.name} captured ${names}${res.captures.length > 1 ? ` (${res.captures.length} tokens)` : ''}! ${res.won ? '' : 'Roll again.'}`, 'good');
+      setMsg(`${roller.name} captured ${names}${res.captures.length > 1 ? ` (${res.captures.length} tokens)` : ''}! ${res.won ? '' : 'Roll again.'}`, 'good');
     } else if (res.reached) {
-      setMsg(`${me.name} brought a token home!${res.won ? '' : ' Roll again.'}`, 'good');
+      setMsg(`${roller.name} brought a token home!${res.won ? '' : ' Roll again.'}`, 'good');
     } else if (res.extra) {
-      setMsg(`${me.name} rolled a 6, so roll again.`, 'good');
+      setMsg(`${roller.name} rolled a 6, so roll again.`, 'good');
     } else {
       setMsg('');
     }
@@ -923,7 +940,7 @@
     const x = (e.clientX - r.left) / r.width * 15, y = (e.clientY - r.top) / r.height * 15;
     let best = null, bestD = 1.7; // generous tap radius, in cells
     for (const ti of L.movableTokens(state)) {
-      const [py, px] = pos[state.current][ti];
+      const [py, px] = pos[mover()][ti];
       const d = Math.hypot(px - x, py - y);
       if (d < bestD) { bestD = d; best = ti; }
     }
@@ -1007,17 +1024,18 @@
 
   function restart() {
     const players = state.players.map(({ name, color, type, id, owner }) => ({ name, color, type, id, owner }));
-    startGame(players, online() && net ? { code: state.online.code } : null);
+    startGame(players, online() && net ? { code: state.online.code } : null, { teams: !!state.teams });
   }
 
   /** Start a fresh game. `onlineInfo` ({ code }) makes it a two-device game shared through the room. */
-  function startGame(players, onlineInfo) {
+  function startGame(players, onlineInfo, opts) {
     gen++; clearTimeout(timer);
     busy = false; paused = false;
     stopConfetti();
     ['setup', 'pause', 'winner', 'lobby'].forEach((id) => { $(id).hidden = true; });
     const prevSeq = onlineInfo && state && state.online && state.online.code === onlineInfo.code ? (state.seq | 0) : 0;
-    state = L.createGame(players);
+    const teams = !!(opts && opts.teams) && players.length === 4;
+    state = L.createGame(players, { teams });
     if (onlineInfo) {
       state.players.forEach((q) => {
         const src = players.find((x) => x.color === q.color);
@@ -1031,7 +1049,10 @@
     }
     save();
     buildPieces();
-    setMsg(`${cur().name} goes first. Roll a 6 to bring a token out.`);
+    if (teams) {
+      const side = (t) => andList(state.players.filter((q) => L.teamOf(q.color) === t).map((q) => q.name));
+      setMsg(`Teams: ${side(0)} vs ${side(1)}. ${cur().name === 'You' ? 'You go' : cur().name + ' goes'} first.`);
+    } else setMsg(`${cur().name === 'You' ? 'You go' : cur().name + ' goes'} first. Roll a 6 to bring a token out.`);
     render();
     schedule();
   }
@@ -1044,10 +1065,23 @@
     const w = state.players[state.winner];
     $('winBadge').style.setProperty('--c', HEX[w.color]);
     $('winBadge').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M7 3h10v2h3v3a4 4 0 0 1-4 4h-.3A5 5 0 0 1 13 14.9V18h3v3H8v-3h3v-3.1A5 5 0 0 1 8.3 12H8a4 4 0 0 1-4-4V5h3V3zm0 4H6v1a2 2 0 0 0 1 1.7V7zm10 0v2.7A2 2 0 0 0 18 8V7h-1z"/></svg>';
-    $('winTitle').textContent = (online() ? isMine(state.winner) : w.name === 'You') ? 'You win!' : `${w.name} wins!`;
     const score = (p) => p.tokens.filter((t) => t === L.FINISH).length * 1000 + p.tokens.reduce((a, t) => a + Math.max(0, t), 0);
-    $('standings').innerHTML = state.players.slice().sort((a, b) => score(b) - score(a)).map((p, i) =>
-      `<li><span class="dot" style="--c:${HEX[p.color]}"></span><span>${i + 1}. ${esc(p.name)}</span><span>${p.tokens.filter((t) => t === L.FINISH).length}/4 home</span></li>`).join('');
+    const home = (p) => p.tokens.filter((t) => t === L.FINISH).length;
+    if (state.teams) {
+      const wt = L.teamOf(w.color);
+      const mates = state.players.filter((p) => L.teamOf(p.color) === wt);
+      const myTeam = state.players.some((p, i) => L.teamOf(p.color) === wt && (online() ? (p.type === 'human' && p.id === myId) : p.name === 'You'));
+      $('winTitle').textContent = myTeam ? 'Your team wins!' : `${andList(mates.map((p) => p.name))} win!`;
+      const teamsOrder = [wt, 1 - wt];
+      $('standings').innerHTML = teamsOrder.map((t, i) => {
+        const ps = state.players.filter((p) => L.teamOf(p.color) === t);
+        return `<li><span class="pair"><span class="dot" style="--c:${HEX[ps[0].color]}"></span><span class="dot" style="--c:${HEX[ps[1].color]}"></span></span><span>${i + 1}. ${esc(andList(ps.map((p) => p.name)))}</span><span>${ps.reduce((a, p) => a + home(p), 0)}/8 home</span></li>`;
+      }).join('');
+    } else {
+      $('winTitle').textContent = (online() ? isMine(state.winner) : w.name === 'You') ? 'You win!' : `${w.name} wins!`;
+      $('standings').innerHTML = state.players.slice().sort((a, b) => score(b) - score(a)).map((p, i) =>
+        `<li><span class="dot" style="--c:${HEX[p.color]}"></span><span>${i + 1}. ${esc(p.name)}</span><span>${home(p)}/4 home</span></li>`).join('');
+    }
     $('winner').hidden = false;
     hud();
     if (celebrate) { Sfx.win(); startConfetti(); }
@@ -1093,7 +1127,7 @@
   const DEFAULT_COLORS = { 2: ['red', 'yellow'], 3: ['red', 'green', 'yellow'], 4: ['red', 'green', 'yellow', 'blue'] };
   const CPU_NAMES = ['Robo', 'Chip', 'Bolt'];
   let cfg = { mode: 'cpu', cpu: 1, local: 2, names: { cpu: ['You'], local: [], online: [] }, rows: [] };
-  try { const s = JSON.parse(localStorage.getItem(SETUP_KEY)); if (s && s.mode) { cfg = Object.assign(cfg, s); cfg.names = Object.assign({ cpu: ['You'], local: [], online: [] }, s.names); } } catch (e) { /* ignore */ }
+  try { const s = JSON.parse(localStorage.getItem(SETUP_KEY)); if (s && s.mode) { cfg = Object.assign(cfg, s); cfg.names = Object.assign({ cpu: ['You'], local: [], online: [] }, s.names); cfg.teams = !!s.teams; } } catch (e) { /* ignore */ }
 
   const total = () => (cfg.mode === 'cpu' ? 1 + cfg.cpu : cfg.mode === 'online' ? 1 : cfg.local);
   const defaultName = (i) => (cfg.mode === 'cpu' ? (i === 0 ? 'You' : CPU_NAMES[i - 1]) : `Player ${i + 1}`);
@@ -1110,10 +1144,16 @@
       : 'Tap a colour to pick it. Turns go clockwise: red, green, yellow, blue.';
     $('btnStart').textContent = on ? 'Create online game' : 'Start game';
     $('countLabel').textContent = cfg.mode === 'cpu' ? 'Computer players' : 'Players';
+    const four = !on && total() === 4;
+    $('teamRow').hidden = !four;
+    $('teamMode').checked = !!cfg.teams;
+    const teamsOn = four && !!cfg.teams;
+    if (teamsOn) $('setupHint').textContent = 'Partners sit opposite: red with yellow, green with blue. Pick colours to choose partners.';
     const opts = cfg.mode === 'cpu' ? [1, 2, 3] : [2, 3, 4], val = cfg.mode === 'cpu' ? cfg.cpu : cfg.local;
     $('countSeg').innerHTML = opts.map((n) => `<button type="button" class="seg-btn" role="radio" data-count="${n}" aria-checked="${n === val}">${n}</button>`).join('');
     $('playerRows').innerHTML = cfg.rows.map((r, i) => {
-      const who = cfg.mode === 'cpu' ? (i === 0 ? 'You' : `Computer ${i}`) : cfg.mode === 'online' ? 'You' : `Player ${i + 1}`;
+      const who0 = cfg.mode === 'cpu' ? (i === 0 ? 'You' : `Computer ${i}`) : cfg.mode === 'online' ? 'You' : `Player ${i + 1}`;
+      const who = teamsOn ? `${who0} · ${teamLabel(r.color)}` : who0;
       return `<div class="prow" style="--c:${HEX[r.color]}">
         <div class="who">${who}</div>
         <input id="pname${i}" maxlength="12" value="${esc(r.name)}" aria-label="${who} name" enterkeyhint="done">
@@ -1124,7 +1164,7 @@
   }
   function storeNames() {
     cfg.names[cfg.mode] = cfg.rows.map((r) => r.name);
-    try { localStorage.setItem(SETUP_KEY, JSON.stringify({ mode: cfg.mode, cpu: cfg.cpu, local: cfg.local, names: cfg.names })); } catch (e) { /* ignore */ }
+    try { localStorage.setItem(SETUP_KEY, JSON.stringify({ mode: cfg.mode, cpu: cfg.cpu, local: cfg.local, names: cfg.names, teams: !!cfg.teams })); } catch (e) { /* ignore */ }
   }
   $('setup').addEventListener('click', (e) => {
     const b = e.target.closest('button');
@@ -1141,6 +1181,7 @@
       renderSetup();
     }
   });
+  $('teamMode').addEventListener('change', () => { cfg.teams = $('teamMode').checked; renderSetup(); });
   $('playerRows').addEventListener('input', (e) => {
     const i = +e.target.id.replace('pname', '');
     if (cfg.rows[i]) cfg.rows[i].name = e.target.value;
@@ -1170,7 +1211,7 @@
       type: cfg.mode === 'cpu' && i > 0 ? 'cpu' : 'human',
     }));
     Sfx.unlock();
-    startGame(players);
+    startGame(players, null, { teams: !!cfg.teams && players.length === 4 });
   });
   function openSetup() {
     clearTimeout(timer);

@@ -6,6 +6,14 @@ A classic four-colour Ludo game for the browser, on phones and laptops. Plain HT
 - **Pass & play:** 2 to 4 people sharing one device.
 - **Online:** 2 to 4 players, each on their own phone or laptop. The host creates a game and sends the link to up to 3 friends. Once they have joined, the host taps Start, and can fill any empty seats with computer players. Online games have a chat, with quick replies and an unread badge, and voice chat.
 
+## Team game (4 players)
+
+Any 4-player game (vs computer, pass & play or online) can be played in teams of two. Partners sit opposite each other: red with yellow, and green with blue.
+
+- You never capture your partner. Partners can share a square.
+- Once all your tokens are home, your rolls move your partner's tokens.
+- A team wins when both partners have all their tokens home.
+
 ## Controls
 
 | Action | Phone | Laptop |

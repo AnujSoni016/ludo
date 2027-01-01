@@ -19,13 +19,30 @@
 
   const clone = (s) => JSON.parse(JSON.stringify(s));
 
+  /* Team mode (4 players): partners sit opposite each other, red with yellow and green with blue.
+   * Partners never capture each other, a player whose tokens are all home moves the partner's
+   * tokens with their own rolls, and a team wins when both partners are home. */
+  const TEAM = { red: 0, yellow: 0, green: 1, blue: 1 };
+  const teamOf = (color) => TEAM[color];
+  const allHome = (p) => p.tokens.every((t) => t === FINISH);
+  const partnerIndex = (s, pi) => s.players.findIndex((q, qi) => qi !== pi && teamOf(q.color) === teamOf(s.players[pi].color));
+  const sameSide = (s, a, b) => a === b || (!!s.teams && teamOf(s.players[a].color) === teamOf(s.players[b].color));
+  /** Whose tokens the current player moves: their own, or their partner's once their own are all home. */
+  function moverIndex(s) {
+    const me = s.current;
+    if (s.teams && allHome(s.players[me])) { const q = partnerIndex(s, me); if (q >= 0) return q; }
+    return me;
+  }
+
   /** Absolute track index (0..51) for a token, or null when not on the shared track. */
   function trackIndex(color, p) {
     return p >= 0 && p <= LAST_TRACK ? (START[color] + p) % TRACK_LEN : null;
   }
 
-  function createGame(players) {
+  function createGame(players, opts) {
     if (!Array.isArray(players) || players.length < 2 || players.length > 4) throw new Error('Need 2 to 4 players');
+    const teams = !!(opts && opts.teams);
+    if (teams && players.length !== 4) throw new Error('Team games need 4 players');
     const used = new Set();
     for (const p of players) {
       if (!COLORS.includes(p.color) || used.has(p.color)) throw new Error('Each player needs a different colour');
@@ -46,6 +63,7 @@
       sixes: 0, // consecutive sixes in the current turn
       winner: null,
       turn: 1,
+      teams,
     };
   }
 
@@ -58,7 +76,7 @@
   function movableTokens(s) {
     if (s.phase !== 'move') return [];
     const out = [];
-    s.players[s.current].tokens.forEach((p, i) => { if (canMove(p, s.dice)) out.push(i); });
+    s.players[moverIndex(s)].tokens.forEach((p, i) => { if (canMove(p, s.dice)) out.push(i); });
     return out;
   }
 
@@ -93,13 +111,15 @@
     return { state: s, outcome: 'move', player, movable };
   }
 
-  /** Move token `ti` of the current player by the rolled value. */
+  /** Move token `ti` by the rolled value: the current player's, or in team mode their partner's
+   *  once their own are all home. `owner` in the result is whose token moved. */
   function move(state, ti) {
     if (state.phase !== 'move') throw new Error('Not time to move');
     if (!movableTokens(state).includes(ti)) throw new Error('That token cannot move');
     const s = clone(state);
     const me = s.current;
-    const pl = s.players[me];
+    const owner = moverIndex(s);
+    const pl = s.players[owner];
     const from = pl.tokens[ti];
     const d = s.dice;
     let to, path;
@@ -111,7 +131,7 @@
     const idx = trackIndex(pl.color, to);
     if (idx !== null && !SAFE.has(idx)) {
       s.players.forEach((op, pi) => {
-        if (pi === me) return;
+        if (sameSide(s, pi, owner)) return; // never your own or your partner's tokens
         op.tokens.forEach((q, qi) => {
           if (trackIndex(op.color, q) === idx) { captures.push({ player: pi, token: qi, from: q }); op.tokens[qi] = HOME; }
         });
@@ -119,24 +139,25 @@
     }
 
     const reached = to === FINISH;
-    const won = pl.tokens.every((p) => p === FINISH);
+    const won = s.teams ? allHome(pl) && allHome(s.players[partnerIndex(s, owner)]) : allHome(pl);
     let extra = false;
     if (won) {
       s.phase = 'over';
       s.winner = me;
+      if (s.teams) s.winTeam = teamOf(s.players[me].color);
     } else {
       extra = d === 6 || captures.length > 0 || reached;
       if (extra) { s.phase = 'roll'; if (d !== 6) s.sixes = 0; }
       else nextTurn(s);
     }
-    return { state: s, player: me, token: ti, from, to, path, captures, reached, won, extra };
+    return { state: s, player: me, owner, token: ti, from, to, path, captures, reached, won, extra };
   }
 
   /** How many opponent tokens could land on absolute track index `idx` with one roll. */
   function threatsAt(s, me, idx) {
     let n = 0;
     s.players.forEach((op, pi) => {
-      if (pi === me) return;
+      if (sameSide(s, pi, me)) return;
       op.tokens.forEach((q) => {
         if (q < 0 || q > LAST_TRACK) return;
         const dist = (idx - trackIndex(op.color, q) + TRACK_LEN) % TRACK_LEN;
@@ -150,7 +171,7 @@
   function chooseMove(state, rnd = Math.random) {
     const mv = movableTokens(state);
     if (!mv.length) return null;
-    const me = state.current;
+    const me = moverIndex(state); // the player whose token is moving
     const color = state.players[me].color;
     let best = mv[0], bestScore = -Infinity;
     for (const ti of mv) {
@@ -188,12 +209,15 @@
       if (!['roll', 'move', 'over'].includes(s.phase)) return false;
       if (s.phase === 'move' && (!Number.isInteger(s.dice) || movableTokens(s).length === 0)) return false;
       if (s.phase === 'over' && s.winner == null) return false;
+      if (s.teams != null && typeof s.teams !== 'boolean') return false;
+      if (s.teams && s.players.length !== 4) return false;
       if (!Number.isInteger(s.sixes) || s.sixes < 0 || s.sixes > 2) return false;
       return true;
     } catch (e) { return false; }
   }
 
   const api = { COLORS, START, SAFE, HOME, LAST_TRACK, FINISH, TRACK_LEN,
+    TEAM, teamOf, partnerIndex, moverIndex,
     trackIndex, createGame, canMove, movableTokens, roll, move, threatsAt, chooseMove, isValidState };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Ludo = api;

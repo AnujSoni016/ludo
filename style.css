@@ -227,6 +227,9 @@ button:focus-visible, input:focus-visible { outline: 3px solid #fff; outline-off
 .lobby-players li.open { background: transparent; border: 2px dashed #d5dfe3; color: #6b8790; font-weight: 600; }
 .lobby-players .dot { width: 14px; height: 14px; box-shadow: none; }
 .fill { display: flex; align-items: center; gap: 10px; min-height: 44px; text-align: left; font-weight: 600; cursor: pointer; }
+.players .tm { font-weight: 600; color: var(--ink-2); }
+.standings .pair { display: flex; flex: none; }
+.standings .pair .dot + .dot { margin-left: -5px; box-shadow: 0 0 0 2px #f3f7f8; }
 .fill input { width: 22px; height: 22px; accent-color: var(--card-ink); flex: none; }
 #btnLobbyStart:disabled { opacity: .45; cursor: default; }
 .win { z-index: 2; }
