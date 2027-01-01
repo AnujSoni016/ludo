@@ -13,6 +13,10 @@
   'use strict';
   const PEERJS_URL = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
   let loading = null;
+  // Optional connection log for debugging: set localStorage 'ludo.debug' to '1'.
+  let DEBUG = false;
+  try { DEBUG = localStorage.getItem('ludo.debug') === '1'; } catch (e) { /* ignore */ }
+  const log = (...a) => { if (!DEBUG) return; (window.__peerlog = window.__peerlog || []).push(Math.round(performance.now()) + ' ' + a.join(' ')); };
 
   function loadLib() {
     if (window.Peer) return Promise.resolve(window.Peer);
@@ -100,6 +104,12 @@
       conns.clear(); others.clear();
       if (p) { try { p.destroy(); } catch (e) { /* ignore */ } }
     }
+    /** The PeerJS server sometimes never answers a registration: give up after 15 s and retry (slow answers of ~12 s do happen). */
+    function openTimeout(p, what) {
+      const t = setTimeout(() => { if (peer === p && !p.open && !closed) { log(what + ': server did not answer, retrying'); retry(); } }, 15000);
+      p.on('open', () => clearTimeout(t));
+      p.on('error', () => clearTimeout(t));
+    }
     function watchServer(p) {
       p.on('disconnected', () => {
         if (peer !== p || closed || p.destroyed) return;
@@ -110,22 +120,27 @@
     // Try to become the hub; if the id is taken, join as a client.
     function start() {
       if (closed) return;
+      log('start: try hub');
       dropPeer();
       fire();
       const p = new Peer(hubId, { debug: 0 });
       peer = p;
-      p.on('open', (id) => { if (peer !== p) return; isHub = true; label = id; fire(); });
+      openTimeout(p, 'hub attempt');
+      p.on('open', (id) => { if (peer !== p) return; isHub = true; label = id; log('became hub'); fire(); });
       p.on('connection', (c) => { if (peer === p) serveClient(c); });
       p.on('call', (call) => onIncomingCall(p, call));
       p.on('error', (err) => {
         if (peer !== p) return;
+        log('hub peer error', err && err.type);
         if (err && err.type === 'unavailable-id') startClient();
         else if (!isHub || !p.open) retry();
       });
       watchServer(p);
     }
     function serveClient(c) {
+      log('hub: incoming', c.peer);
       c.on('open', () => {
+        log('hub: conn open', c.peer);
         conns.set(c.peer, c);
         try {
           c.send({ t: 'p', from: label, pres: mine });
@@ -134,6 +149,7 @@
       });
       c.on('data', (d) => {
         if (!d || d.t !== 'p' || !okPres(d.pres)) return;
+        log('hub: got presence from', c.peer, 'seq', d.pres.g && d.pres.g.s ? d.pres.g.s.seq : '-');
         others.set(c.peer, d.pres);
         sendAll({ t: 'p', from: c.peer, pres: d.pres }, c.peer);
         fire();
@@ -148,29 +164,54 @@
       c.on('error', gone);
     }
     function startClient() {
+      log('start client');
       dropPeer();
       const p = new Peer({ debug: 0 });
       peer = p;
+      openTimeout(p, 'client');
       p.on('open', (id) => {
         if (peer !== p) return;
         label = id;
         const c = p.connect(hubId, { reliable: true, serialization: 'json' });
         hubConn = c;
-        const t = setTimeout(() => { if (hubConn === c && !c.open) retry(); }, 9000);
-        c.on('open', () => { clearTimeout(t); try { c.send({ t: 'p', pres: mine }); } catch (e) { /* ignore */ } fire(); });
+        const t = setTimeout(() => { if (hubConn === c && !c.open) { log('client conn timeout'); retry(); } }, 9000);
+        c.on('open', () => { log('client conn open'); lastHeard = Date.now(); clearTimeout(t); try { c.send({ t: 'p', pres: mine }); } catch (e) { /* ignore */ } fire(); });
         c.on('data', (d) => {
           if (!d) return;
+          lastHeard = Date.now();
+          if (d.h) hubHeals = true;
           if (d.t === 'p' && typeof d.from === 'string' && okPres(d.pres)) { if (d.from !== label) { others.set(d.from, d.pres); fire(); } }
           else if (d.t === 'bye' && typeof d.from === 'string') { others.delete(d.from); fire(); }
         });
-        const gone = () => { if (hubConn !== c) return; clearTimeout(t); hubConn = null; others.clear(); fire(); retry(); };
+        const gone = () => { if (hubConn !== c) return; log('client conn gone'); hubHeals = false; clearTimeout(t); hubConn = null; others.clear(); fire(); retry(); };
         c.on('close', gone);
         c.on('error', gone);
       });
       p.on('call', (call) => onIncomingCall(p, call));
-      p.on('error', () => { if (peer === p) retry(); });
+      p.on('error', (err) => { log('client peer error', err && err.type); if (peer === p) retry(); });
       watchServer(p);
     }
+
+    // Self-healing: the hub resends everyone's latest presence every few seconds, so an update lost
+    // in transit is repaired; a client that hears nothing for a while treats the link as dead.
+    let lastHeard = Date.now(), hubHeals = false; // hubHeals: this hub sends refreshes (older versions did not)
+    const healT = setInterval(() => {
+      if (closed) { clearInterval(healT); return; }
+      if (isHub) {
+        for (const [id, c] of conns) {
+          if (!c.open) continue;
+          try {
+            c.send({ t: 'p', from: label, pres: mine, h: 1 });
+            for (const [k, v] of others) if (k !== id) c.send({ t: 'p', from: k, pres: v, h: 1 });
+          } catch (e) { /* closing */ }
+        }
+      } else if (hubHeals && hubConn && hubConn.open && Date.now() - lastHeard > 12000) {
+        log('client: hub silent, reconnecting');
+        const c = hubConn; hubConn = null; others.clear(); fire();
+        try { c.close(); } catch (e) { /* ignore */ }
+        retry();
+      }
+    }, 4000);
 
     start();
     addEventListener('pagehide', () => { if (!closed) dropPeer(); });
@@ -191,7 +232,7 @@
       onConnection(f) { connSubs.push(f); fire(); return () => { connSubs = connSubs.filter((x) => x !== f); }; },
       peers: snapshot,
       connected: isConnected,
-      leave() { closed = true; clearTimeout(retryT); localStream = null; dropPeer(); return Promise.resolve(); },
+      leave() { closed = true; clearInterval(healT); clearTimeout(retryT); localStream = null; dropPeer(); return Promise.resolve(); },
       media: {
         /** Join voice with a microphone stream, or leave it with null. */
         setStream(s) { localStream = s || null; if (!localStream) closeCalls(); },

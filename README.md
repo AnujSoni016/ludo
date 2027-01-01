@@ -4,7 +4,7 @@ A classic four-colour Ludo game for the browser, on phones and laptops. Plain HT
 
 - **Vs computer:** you against 1 to 3 computer players.
 - **Pass & play:** 2 to 4 people sharing one device.
-- **Online:** 2 players on their own devices. Create a game, send the link, and your friend joins. Online games have a chat, with quick replies and an unread badge, and voice chat.
+- **Online:** 2 to 4 players, each on their own phone or laptop. The host creates a game and sends the link to up to 3 friends. Once they have joined, the host taps Start, and can fill any empty seats with computer players. Online games have a chat, with quick replies and an unread badge, and voice chat.
 
 ## Controls
 
@@ -38,9 +38,9 @@ Games save in the browser, so a refresh carries on where you left off.
 
 ## How online play works
 
-The first device to open a game code claims a PeerJS id made from that code. The other device connects to it directly, peer to peer. Each device shares its copy of the game, with a move counter and the last few moves. Only the player whose turn it is can act. The other device replays those moves, so it sees the dice roll and each step. Chat messages travel the same way: each device shares its last few messages, and the other device adds them to its saved history. If either player refreshes or drops out, they reconnect and continue.
+The first device to open a game code claims a PeerJS id made from that code and becomes the hub. The other devices connect to it directly, peer to peer, and the hub relays each device's state to the others. If the hub leaves, another device takes over. Computer players in an online game are played by the host's device. Each device shares its copy of the game, with a move counter and the last few moves. Only the player whose turn it is can act. The other device replays those moves, so it sees the dice roll and each step. Chat messages travel the same way: each device shares its last few messages, and the other device adds them to its saved history. If a player refreshes or drops out, they reconnect and continue. To recover from lost messages, the hub resends everyone's latest state every few seconds. A device that hears nothing for 12 seconds reconnects, and so does one whose request to the PeerJS server gets no answer within 15 seconds.
 
-Voice chat works like a call. Tap the mic to join, and you hear each other once both players have joined. The audio goes directly between the two devices over WebRTC, through PeerJS. Voice chat only works when the game is hosted somewhere like GitHub Pages. The Claude artifact page can't carry audio between devices, so the mic button is hidden there.
+Voice chat works like a call. Tap the mic to join, and you hear everyone else who has joined. The audio goes directly between the two devices over WebRTC, through PeerJS. Voice chat only works when the game is hosted somewhere like GitHub Pages. The Claude artifact page can't carry audio between devices, so the mic button is hidden there.
 
 ## Hosting on GitHub Pages
 

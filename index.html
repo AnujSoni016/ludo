@@ -101,11 +101,14 @@
   <div class="card menu">
     <h2 id="lobbyTitle">Invite a friend</h2>
     <div id="inviteBox" class="invite" hidden>
-      <p class="hint">Send this link to your friend. When they open it, the game starts on both devices.</p>
+      <p class="hint">Send this link to up to 3 friends. Start the game once everyone has joined.</p>
       <input id="inviteLink" readonly aria-label="Invite link">
-      <button type="button" id="btnCopy" class="btn primary">Copy link</button>
+      <button type="button" id="btnCopy" class="btn">Copy link</button>
       <p class="hint">Or tell them the code: <b id="lobbyCode"></b></p>
     </div>
+    <ul id="lobbyPlayers" class="lobby-players" hidden></ul>
+    <label id="fillRow" class="fill" hidden><input type="checkbox" id="fillCpu"> Fill empty seats with computer players</label>
+    <button type="button" id="btnLobbyStart" class="btn primary" hidden disabled>Start game</button>
     <form id="joinForm" class="join" hidden autocomplete="off">
       <input id="joinName" maxlength="12" placeholder="Your name" aria-label="Your name" enterkeyhint="go">
       <div id="joinChips" class="chips join-chips" role="group" aria-label="Your colour"></div>

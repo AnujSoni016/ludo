@@ -166,12 +166,14 @@
   const inviteBase = () => (onClaude ? ARTIFACT_URL : location.href.split('#')[0]);
   let net = null; // { code, role, name, color, nr, peers, failed, full }
   const online = () => !!(state && state.online);
-  const isMine = (pi) => !online() || state.players[pi].id === myId;
-  const opponent = () => (online() ? state.players.find((p) => p.id !== myId) : null);
-  const oppHere = () => {
-    const o = opponent();
-    return !o || !!(net && net.peers.some((p) => !p.sameTab && p.presence && p.presence.id === o.id));
-  };
+  const ownerOf = (p) => (p.type === 'cpu' ? p.owner : p.id);
+  const isMine = (pi) => !online() || ownerOf(state.players[pi]) === myId;
+  /** The other people in this online game (computer players excluded). */
+  const others = () => (online() ? state.players.filter((p) => p.type === 'human' && p.id !== myId) : []);
+  const here = (id) => id === myId || !!(net && net.peers.some((p) => !p.sameTab && p.presence && p.presence.id === id));
+  const offlineOthers = () => others().filter((p) => !here(p.id));
+  const andList = (xs) => (xs.length <= 1 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]);
+  const othersNames = () => andList(others().map((p) => p.name));
 
   const bytes = (o) => new TextEncoder().encode(JSON.stringify(o)).length;
   function publish() {
@@ -249,8 +251,8 @@
   }
   function renderChat() {
     const list = $('chatList');
-    const o = opponent();
-    $('chatTitle').textContent = o ? `Chat with ${o.name}` : 'Chat';
+    const os = others();
+    $('chatTitle').textContent = os.length === 1 ? `Chat with ${os[0].name}` : os.length ? 'Group chat' : 'Chat';
     if (!chat.msgs.length) {
       list.innerHTML = '<li class="chat-empty">No messages yet. Say hello!</li>';
     } else {
@@ -267,7 +269,9 @@
     $('chatBadge').hidden = !unread;
     $('chatBadge').textContent = unread > 9 ? '9+' : String(unread);
     const live = !!(net && net.nr && (typeof net.nr.connected !== 'function' || net.nr.connected()));
-    $('chatNote').textContent = !live ? 'Not connected. Messages send when you reconnect.' : oppHere() ? '' : `${o ? o.name : 'Your friend'} is offline. They will see your messages when they return.`;
+    const off = offlineOthers().map((p) => p.name);
+    $('chatNote').textContent = !live ? 'Not connected. Messages send when you reconnect.'
+      : off.length ? `${andList(off)} ${off.length > 1 ? 'are' : 'is'} offline and will see recent messages when they return.` : '';
   }
   function setChat(open) {
     if (open && !(net && online())) return;
@@ -290,7 +294,8 @@
    * The claude.ai page cannot carry audio between devices, so the mic is hidden there. */
   const voice = { on: false, starting: false, stream: null, audios: new Map(), meters: new Map(), ctx: null, timer: null, tick: 0, needTap: false, oppWas: false };
   const voiceAvailable = () => !onClaude && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.RTCPeerConnection);
-  const oppVoicePeer = () => { const o = opponent(); return o ? ludoPeers().find((p) => p.presence.id === o.id && p.presence.voice) : null; };
+  const voicePeers = () => { const ids = new Set(others().map((p) => p.id)); return ludoPeers().filter((p) => p.presence.voice && ids.has(p.presence.id)); };
+  const voiceNames = () => andList([...new Set(voicePeers().map((p) => nameOf(p.presence.id)))]);
   async function toggleVoice() {
     if (voice.starting) return;
     if (voice.on) { stopVoice(); toast('Left voice chat'); return; }
@@ -305,8 +310,7 @@
       meter('me', s);
       publish();
       voiceEnsure();
-      const o = opponent();
-      toast(oppVoicePeer() ? `Voice chat with ${o.name}` : `You joined voice. Waiting for ${o ? o.name : 'your friend'} to tap their mic.`);
+      toast(voicePeers().length ? `Voice chat with ${voiceNames()}` : 'You joined voice. Waiting for others to tap their mic.');
     } catch (e) {
       toast(e && (e.name === 'NotAllowedError' || e.name === 'SecurityError') ? 'Microphone blocked. Allow it in your browser settings.' : 'No microphone found');
     } finally { voice.starting = false; updateVoiceUI(); }
@@ -327,9 +331,10 @@
     net.nr.media.ensure(ludoPeers().filter((p) => p.presence.voice).map((p) => p.peer));
   }
   function voicePeersChanged() {
-    const opp = oppVoicePeer();
-    if (opp && !voice.oppWas && !voice.on && voiceAvailable()) toast(`${nameOf(opp.presence.id)} joined voice chat. Tap the mic to talk.`);
-    voice.oppWas = !!opp;
+    const ids = voicePeers().map((p) => p.presence.id);
+    const joined = ids.filter((id) => !(voice.oppWas || []).includes(id));
+    if (joined.length && !voice.on && voiceAvailable()) toast(`${andList(joined.map(nameOf))} joined voice chat. Tap the mic to talk.`);
+    voice.oppWas = ids;
     voiceEnsure();
     updateVoiceUI();
   }
@@ -389,14 +394,13 @@
     b.hidden = !show;
     if (!show) return;
     const connected = voice.on && voice.audios.size > 0;
-    const asking = !voice.on && !!oppVoicePeer();
+    const asking = !voice.on && voicePeers().length > 0;
     b.classList.toggle('on', voice.on);
     b.classList.toggle('ask', asking);
     b.classList.toggle('busy', voice.starting);
     b.setAttribute('aria-pressed', String(voice.on));
-    const o = opponent();
-    const label = voice.on ? (connected ? `Leave voice chat with ${o ? o.name : 'friend'}` : 'Leave voice chat (waiting for your friend)')
-      : asking ? `${o.name} is in voice chat. Tap to join` : 'Join voice chat';
+    const label = voice.on ? (connected ? `Leave voice chat with ${voiceNames()}` : 'Leave voice chat (waiting for others)')
+      : asking ? `${voiceNames()} ${voicePeers().length > 1 ? 'are' : 'is'} in voice chat. Tap to join` : 'Join voice chat';
     b.setAttribute('aria-label', label);
     b.title = label + ' (V)';
   }
@@ -434,7 +438,6 @@
     my.nr.onPeers((ch) => {
       if (net !== my) return;
       my.peers = ch.peers;
-      hostMaybeStart();
       sync();
       ingestChat();
       if (chatOpen()) renderChat();
@@ -448,21 +451,39 @@
   function ludoPeers() {
     return net ? net.peers.filter((p) => !p.sameTab && p.presence && p.presence.app === 'ludo' && p.presence.code === net.code && p.presence.id !== myId) : [];
   }
-  function hostMaybeStart() {
-    if (!net || net.role !== 'host' || (state && state.online && state.online.code === net.code)) return;
-    const g = ludoPeers().find((p) => typeof p.presence.id === 'string' && !p.presence.g);
-    if (!g) return;
-    let gc = g.presence.color;
-    if (!L.COLORS.includes(gc) || gc === net.color) gc = OPP[net.color];
-    const gname = String(g.presence.name || '').trim().slice(0, 12) || 'Friend';
-    startGame([
-      { name: net.name, color: net.color, type: 'human', id: myId },
-      { name: gname, color: gc, type: 'human', id: String(g.presence.id).slice(0, 24) },
-    ], { code: net.code });
+  const cleanName = (v) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 12);
+  /** Friends waiting in the lobby, in the order they arrived, at most 3. */
+  function lobbyGuests() {
+    const seen = new Set(), out = [];
+    for (const p of ludoPeers()) {
+      const id = p.presence.id;
+      if (typeof id !== 'string' || !id || id.length > 24 || seen.has(id) || (p.presence.g && p.presence.g.s)) continue;
+      seen.add(id); out.push(p);
+    }
+    return out.slice(0, 3);
+  }
+  /** Seat the host and friends, honouring colour choices where free; optionally fill the rest with computer players. */
+  function seatPlayers(guests, fill) {
+    const taken = new Set([net.color]);
+    const out = [{ name: net.name, color: net.color, type: 'human', id: myId }];
+    const later = [];
+    for (const g of guests) {
+      const c = g.presence.color, name = cleanName(g.presence.name) || 'Friend', id = g.presence.id;
+      if (L.COLORS.includes(c) && !taken.has(c)) { taken.add(c); out.push({ name, color: c, type: 'human', id }); }
+      else later.push({ name, id });
+    }
+    const order = [OPP[net.color], ...L.COLORS];
+    for (const g of later) { const c = order.find((x) => !taken.has(x)); taken.add(c); out.push({ name: g.name, color: c, type: 'human', id: g.id }); }
+    if (fill) {
+      let k = 0;
+      for (const c of L.COLORS) if (!taken.has(c)) out.push({ name: CPU_NAMES[k++] || 'CPU', color: c, type: 'cpu', owner: myId });
+    }
+    return out;
   }
   function remoteOk(s) {
     return L.isValidState(s) && s.online && net && s.online.code === net.code && typeof s.online.gid === 'string'
-      && Number.isInteger(s.seq) && s.players.length === 2 && s.players.every((p) => p.type === 'human' && typeof p.id === 'string');
+      && Number.isInteger(s.seq) && s.players.some((p) => p.type === 'human')
+      && s.players.every((p) => (p.type === 'human' ? typeof p.id === 'string' : typeof p.owner === 'string'));
   }
   function bestRemote() {
     let best = null;
@@ -473,6 +494,8 @@
     return best;
   }
   let syncing = false;
+  // Safety net: catch up every few seconds even if a room update was missed.
+  setInterval(() => { if (net && net.nr && !busy) sync(); }, 3000);
   async function sync() {
     if (!net || syncing) return;
     const r = bestRemote();
@@ -510,8 +533,7 @@
     ['setup', 'lobby'].forEach((id) => { $(id).hidden = true; });
     if (fresh) {
       buildPieces();
-      const o = opponent();
-      setMsg(online() && o ? `Playing online with ${o.name}.` : '');
+      setMsg(online() && others().length ? `Playing online with ${othersNames()}.` : '');
     }
     if (state.dice) showFace(state.dice);
     save();
@@ -530,8 +552,32 @@
   function updateLobby() {
     if ($('lobby').hidden || !$('joinForm').hidden) return;
     const host = net && net.role === 'host';
-    $('lobbyTitle').textContent = host ? 'Invite a friend' : 'Joining game';
+    const ready = !!(net && net.nr && !net.failed && !net.full);
+    $('lobbyTitle').textContent = host ? 'Invite friends' : 'Joining game';
     $('inviteBox').hidden = !host;
+    // who is in: the host sees its seats; a friend sees everyone waiting
+    const guests = ready ? lobbyGuests() : [];
+    const fill = $('fillCpu').checked;
+    let rows = [];
+    if (host) {
+      // preview the seats exactly as they will be dealt, colours included
+      seatPlayers(guests, fill).forEach((p) => rows.push({
+        name: p.id === myId ? `${p.name} (you, host)` : p.type === 'cpu' ? `${p.name} (computer)` : p.name,
+        color: p.color, open: p.type === 'cpu',
+      }));
+      if (!fill) for (let i = guests.length; i < 3; i++) rows.push({ open: true, name: 'Open seat' });
+    } else if (ready) {
+      // colours are dealt by the host when the game starts
+      rows.push({ name: `${net.name} (you)` });
+      ludoPeers().forEach((p) => rows.push({ name: cleanName(p.presence.name) || 'Friend' }));
+    }
+    $('lobbyPlayers').innerHTML = rows.map((r) => `<li class="${r.open ? 'open' : ''}"><span class="dot" style="--c:${HEX[r.color] || '#c3d1d7'}"></span>${esc(r.name)}</li>`).join('');
+    $('lobbyPlayers').hidden = !rows.length;
+    $('fillRow').hidden = !host || !ready;
+    $('btnLobbyStart').hidden = !host || !ready;
+    const n = 1 + guests.length;
+    $('btnLobbyStart').disabled = guests.length === 0;
+    $('btnLobbyStart').textContent = guests.length ? `Start game: ${fill ? 4 : n} players` : 'Start game';
     if (net) {
       $('inviteLink').value = `${inviteBase()}#g-${net.code}`;
       $('lobbyCode').textContent = net.code;
@@ -542,11 +588,19 @@
       ? 'Online play is not available here. Open the game from its claude.ai link while signed in. Your friend must be invited to the page too.'
       : 'Could not reach the online service. Check your internet connection, then try again.';
     else if (!net.nr || (typeof net.nr.connected === 'function' && !net.nr.connected())) st = 'Connecting…';
-    else if (net.full) st = 'This game already has two players. Ask your friend for a new link.';
-    else if (host) st = ludoPeers().length ? 'Friend found. Starting…' : 'Waiting for your friend to open the link…';
-    else st = ludoPeers().length ? 'Host found. Starting…' : 'Waiting for the host. Keep this page open.';
+    else if (net.full) st = 'This game has already started without you. Ask the host for a new link.';
+    else if (host) st = !guests.length ? 'Waiting for friends to open the link…'
+      : guests.length === 3 ? 'The table is full. Start when you are ready.' : 'Start now, or wait for more friends.';
+    else st = ludoPeers().length ? 'Waiting for the host to start the game…' : 'Waiting for the host. Keep this page open.';
     $('lobbyStatus').textContent = st;
   }
+  $('fillCpu').addEventListener('change', updateLobby);
+  $('btnLobbyStart').addEventListener('click', () => {
+    if (!net || net.role !== 'host') return;
+    const guests = lobbyGuests();
+    if (!guests.length) { toast('Wait for at least one friend to join'); return; }
+    startGame(seatPlayers(guests, $('fillCpu').checked), { code: net.code });
+  });
   let joinColor = 'yellow';
   function openJoin(code) {
     $('setup').hidden = true; $('pause').hidden = true; paused = false;
@@ -676,8 +730,13 @@
     let hint;
     if (over) hint = 'Game over';
     else if (online() && (!net || net.failed)) hint = 'Not connected. Reopen the game link to reconnect.';
-    else if (online() && !isMine(state.current)) hint = oppHere() ? `Waiting for ${p.name}…` : `${p.name} is offline. Waiting for them to come back…`;
-    else if (online() && !oppHere()) hint = `${opponent().name} is offline, but you can play your turn`;
+    else if (online() && !isMine(state.current)) {
+      const owner = state.players.find((q) => q.type === 'human' && q.id === ownerOf(p));
+      const ownerName = owner ? owner.name : 'the host';
+      if (p.type === 'cpu') hint = here(ownerOf(p)) ? 'Computer is playing…' : `Waiting for ${ownerName}, whose device plays the computer`;
+      else hint = here(p.id) ? `Waiting for ${p.name}…` : `${p.name} is offline. Waiting for them to come back…`;
+    }
+    else if (online() && offlineOthers().length && p.type === 'human') hint = `${andList(offlineOthers().map((q) => q.name))} offline, but you can play your turn`;
     else if (p.type === 'cpu') hint = state.phase === 'roll' ? 'Computer is rolling…' : 'Computer is choosing a move…';
     else if (state.phase === 'roll') hint = isTouch ? 'Tap the dice to roll' : 'Click the dice or press Space';
     else hint = isTouch ? 'Tap a glowing token' : 'Click a glowing token or press 1–' + Math.max(1, choices().length);
@@ -709,7 +768,7 @@
     $('players').innerHTML = state.players.map((q, i) => {
       const n = q.tokens.filter((t) => t === L.FINISH).length;
       return `<li class="${i === state.current && !over ? 'on' : ''}"><span class="dot" style="--c:${HEX[q.color]}"></span>
-        <span class="nm">${esc(q.name)}</span><span class="ct">${n}/4 home</span></li>`;
+        <span class="nm">${esc(q.name)}</span><span class="ct">${online() && q.type === 'human' && !here(q.id) ? 'offline · ' : ''}${n}/4 home</span></li>`;
     }).join('');
   }
   function render() { if (state) { layout(); hud(); } }
@@ -736,9 +795,9 @@
     if (state.phase === 'over') { showWinner(true); return; }
     const p = cur();
     if (state.phase === 'roll') {
-      if (p.type === 'cpu') timer = setTimeout(doRoll, CPU_ROLL_MS);
+      if (p.type === 'cpu' && isMine(state.current)) timer = setTimeout(doRoll, CPU_ROLL_MS);
     } else {
-      if (p.type === 'cpu') timer = setTimeout(() => doMove(L.chooseMove(state)), CPU_MOVE_MS);
+      if (p.type === 'cpu' && isMine(state.current)) timer = setTimeout(() => doMove(L.chooseMove(state)), CPU_MOVE_MS);
       else if (isMine(state.current) && choices().length === 1) timer = setTimeout(() => doMove(choices()[0]), AUTO_MOVE_MS);
     }
   }
@@ -947,7 +1006,7 @@
   });
 
   function restart() {
-    const players = state.players.map(({ name, color, type, id }) => ({ name, color, type, id }));
+    const players = state.players.map(({ name, color, type, id, owner }) => ({ name, color, type, id, owner }));
     startGame(players, online() && net ? { code: state.online.code } : null);
   }
 
@@ -960,7 +1019,10 @@
     const prevSeq = onlineInfo && state && state.online && state.online.code === onlineInfo.code ? (state.seq | 0) : 0;
     state = L.createGame(players);
     if (onlineInfo) {
-      state.players.forEach((q) => { q.id = players.find((x) => x.color === q.color).id; });
+      state.players.forEach((q) => {
+        const src = players.find((x) => x.color === q.color);
+        if (q.type === 'cpu') q.owner = src.owner || myId; else q.id = src.id;
+      });
       state.online = { code: onlineInfo.code, gid: randId(8) };
       state.seq = prevSeq + 1;
       state.acts = [];
@@ -1044,7 +1106,7 @@
     const on = cfg.mode === 'online';
     $('countLabel').hidden = on; $('countSeg').hidden = on; $('onlineBox').hidden = !on;
     $('setupHint').textContent = on
-      ? 'Create a game, then send the link to one friend. You each play on your own phone or laptop.'
+      ? 'Create a game, then send the link to up to 3 friends. Everyone plays on their own phone or laptop.'
       : 'Tap a colour to pick it. Turns go clockwise: red, green, yellow, blue.';
     $('btnStart').textContent = on ? 'Create online game' : 'Start game';
     $('countLabel').textContent = cfg.mode === 'cpu' ? 'Computer players' : 'Players';
